@@ -1,0 +1,227 @@
+# CybTerm: конфиг zsh для терминала kitty
+# Подключается из ~/.zshrc (и копией из /root/.zshrc для рута)
+
+# --- История ---
+HISTFILE=~/.zsh_history
+HISTSIZE=50000
+SAVEHIST=50000
+setopt share_history hist_ignore_all_dups hist_reduce_blanks hist_ignore_space extended_history
+setopt autocd interactive_comments no_beep prompt_subst
+
+# sudo -s будет открывать zsh, а не bash
+export SHELL="$(command -v zsh || echo /usr/bin/zsh)"
+
+# --- Цвета ls и автодополнения ---
+eval "$(dircolors -b)"
+alias ls='ls --color=auto --group-directories-first'
+alias ll='ls -lah'
+alias la='ls -A'
+alias grep='grep --color=auto'
+
+zmodload zsh/complist
+autoload -Uz compinit
+mkdir -p ~/.cache
+compinit -d ~/.cache/zcompdump
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Zа-яА-Я}={A-Za-zА-Яа-я}' 'r:|[._-]=* r:|=*' 'l:|=* r:|=*'
+zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' group-name ''
+zstyle ':completion:*:descriptions' format '%F{#ff4f9a}» %d%f'
+zstyle ':completion:*:warnings' format '%F{#5c6370}ничего не нашлось%f'
+zstyle ':completion:*' squeeze-slashes true
+zstyle ':completion:*' use-cache on
+zstyle ':completion:*' cache-path ~/.cache/zcompcache
+
+# --- Промпт: юзер зеленый (рут красный), папка голубая, $ белый (розовый после ошибки) ---
+if (( EUID == 0 )); then
+  _cyb_user='#ff3b5c'; _cyb_sign='#'
+else
+  _cyb_user='#39ff88'; _cyb_sign='$'
+fi
+PROMPT="%B%F{$_cyb_user}%n@%m%f%b%F{#3a4556}:%f%F{#2ad4ff}%~%f%(?.%F{#e8e8e8}.%F{#ff4f9a})${_cyb_sign}%f "
+
+# --- Клавиши ---
+bindkey -e
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search     # стрелка вверх: история по началу строки
+bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OB' down-line-or-beginning-search
+bindkey '^H' backward-kill-word                # Ctrl+Backspace: стереть слово
+bindkey '^[[3;5~' kill-word                    # Ctrl+Delete
+bindkey '^[[1;5D' backward-word                # Ctrl+стрелки: по словам
+bindkey '^[[1;5C' forward-word
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+bindkey -M menuselect '^[[Z' reverse-menu-complete   # Shift+Tab в меню
+
+# --- Состояние команды для kitty + пустой заголовок окна ---
+zmodload zsh/datetime
+autoload -Uz add-zsh-hook
+_cyb_var() { [[ $TERM == xterm-kitty ]] && printf '\e]1337;SetUserVar=%s=%s\a' "$1" "$(printf %s "$2" | base64 -w0)"; }
+_cyb_preexec() {
+  _cyb_t0=$EPOCHREALTIME
+  _cyb_var cyb_run "$_cyb_t0"
+  # Имя запущенной программы (без sudo/env/VAR=): по нему kitty различает nano
+  local -a w=(${(z)1})
+  while (( $#w )) && [[ $w[1] == (sudo|env|command|nohup|time|*=*|-*) ]]; do shift w; done
+  _cyb_var cyb_app "${w[1]:t}"
+}
+_cyb_precmd() {
+  local st=$?
+  [[ $TERM == xterm-kitty ]] && printf '\e]2; \a'
+  if [[ -n $_cyb_t0 ]]; then
+    _cyb_var cyb_last "$st:$(( EPOCHREALTIME - _cyb_t0 ))"
+    _cyb_var cyb_run ""
+    _cyb_var cyb_app ""
+    unset _cyb_t0
+  fi
+}
+add-zsh-hook preexec _cyb_preexec
+precmd_functions=(_cyb_precmd ${precmd_functions:#_cyb_precmd})
+
+# sudo -i / sudo -s / sudo su открывают рутовый zsh (с красным промптом)
+sudo() {
+  if [[ $# -eq 1 && ( $1 == -i || $1 == -s ) ]] || [[ "$*" == "su" || "$*" == "su -" ]]; then
+    command sudo -i "${SHELL:-/usr/bin/zsh}"
+  else
+    command sudo "$@"
+  fi
+}
+
+# --- Esc Esc: добавить/убрать sudo в начале строки (на пустой строке берет прошлую команду) ---
+_cyb_sudo_toggle() {
+  [[ -z $BUFFER ]] && zle up-history
+  if [[ $BUFFER == sudo\ * ]]; then
+    BUFFER=${BUFFER#sudo }; (( CURSOR = CURSOR > 5 ? CURSOR - 5 : 0 ))
+  else
+    BUFFER="sudo $BUFFER"; (( CURSOR += 5 ))
+  fi
+}
+zle -N _cyb_sudo_toggle
+bindkey '\e\e' _cyb_sudo_toggle
+
+# --- mkcd: создать папку (с вложенными) и сразу зайти ---
+mkcd() {
+  [[ -z $1 ]] && { print -P "%F{#ff4f9a}mkcd: укажи папку%f"; return 1; }
+  mkdir -p -- "$1" && cd -- "$1"
+}
+
+# --- bat вместо cat: подсветка синтаксиса и номера строк (в пайпах ведет себя как обычный cat) ---
+if command -v batcat >/dev/null; then
+  export BAT_THEME=ansi
+  alias bat='batcat'
+  alias cat='batcat --paging=never --style=numbers,header'
+elif command -v bat >/dev/null; then
+  export BAT_THEME=ansi
+  alias cat='bat --paging=never --style=numbers,header'
+fi
+
+# --- fzf (Ctrl+R поиск по истории, Alt+C прыжок в папку) и zoxide (z папка) ---
+export FZF_DEFAULT_OPTS="--height=40% --layout=reverse --border=sharp --info=inline-right \
+--color=bg+:#0b1622,fg:#c8ccd4,fg+:#ffffff,hl:#f3e59a,hl+:#f3e59a,pointer:#2ad4ff,prompt:#2ad4ff,marker:#ff4f9a,border:#1b6f82,info:#5c6370,spinner:#ff4f9a"
+if command -v fzf >/dev/null; then
+  if fzf --zsh >/dev/null 2>&1; then
+    source <(fzf --zsh)
+  else
+    [[ -r /usr/share/doc/fzf/examples/key-bindings.zsh ]] && source /usr/share/doc/fzf/examples/key-bindings.zsh
+    [[ -r /usr/share/doc/fzf/examples/completion.zsh ]] && source /usr/share/doc/fzf/examples/completion.zsh
+  fi
+fi
+command -v zoxide >/dev/null && eval "$(zoxide init zsh)"
+
+# --- Подсказки из истории (серым) ---
+if [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+  ZSH_AUTOSUGGEST_STRATEGY=(match_prev_cmd history)
+  ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#4b5563'
+  source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+fi
+
+# --- Подсветка набора: команда бледно-желтая, аргументы белые, флаги фиолетовые ---
+if [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+  _cyb_cmd='fg=#f3e59a'
+  for _k in command builtin alias suffix-alias global-alias function reserved-word \
+            precommand hashed-command autodirectory arg0; do
+    ZSH_HIGHLIGHT_STYLES[$_k]=$_cyb_cmd
+  done
+  for _k in default path path_prefix path_pathseparator globbing history-expansion \
+            single-quoted-argument double-quoted-argument dollar-quoted-argument \
+            back-quoted-argument assign; do
+    ZSH_HIGHLIGHT_STYLES[$_k]='fg=#e8e8e8'
+  done
+  ZSH_HIGHLIGHT_STYLES[single-hyphen-option]='fg=#c77dff'
+  ZSH_HIGHLIGHT_STYLES[double-hyphen-option]='fg=#c77dff'
+  ZSH_HIGHLIGHT_STYLES[unknown-token]='fg=#ff4f6d'
+  ZSH_HIGHLIGHT_STYLES[commandseparator]='fg=#5c6370'
+  ZSH_HIGHLIGHT_STYLES[redirection]='fg=#5c6370'
+  ZSH_HIGHLIGHT_STYLES[comment]='fg=#4b5563'
+  unset _k _cyb_cmd
+fi
+
+# --- cybterm help: справка по хоткеям и фишкам ---
+cybterm() {
+  case "$1" in
+    ""|help|-h|--help) ;;
+    *) print -P "%F{#ff4f9a}cybterm: неизвестная команда '$1'.%f Есть только: cybterm help"; return 1 ;;
+  esac
+  local c='%F{#2ad4ff}' y='%F{#f5d33b}' p='%F{#ff4f9a}' w='%F{#e8e8e8}' m='%F{#5c6370}' e='%f%b'
+  _h() { print -P "\n%B${p}▍ $1${e}"; }
+  _k() { print -P "  ${y}${(r:26:)1}${e}${w}$2${e}"; }
+  print -P "%B${c}CybTerm${e} ${m}· kitty + zsh · справка${e}"
+  _h 'Копирование и вставка'
+  _k 'Ctrl+C' 'копировать выделенный текст'
+  _k 'Ctrl+V' 'вставить'
+  _h 'Остановка команд'
+  _k 'Ctrl+Shift+C' 'прервать идущую команду (в любой программе)'
+  _h 'Вкладки и окна'
+  _k 'Ctrl+T' 'новая вкладка в той же папке'
+  _k 'Ctrl+W' 'закрыть вкладку'
+  _k 'Ctrl+Tab / +Shift' 'следующая / предыдущая вкладка'
+  _k 'Ctrl+1..5' 'перейти к вкладке по номеру'
+  _k 'Ctrl+N' 'новое окно'
+  _k 'Super+↑ / ↓' 'развернуть окно / вернуть размер'
+  _h 'Набор команд'
+  _k 'Tab' 'меню дополнения, выбор стрелками, регистр не важен'
+  _k '→ или End' 'принять серую подсказку из истории'
+  _k '↑ / ↓' 'история по уже набранному началу'
+  _k 'Ctrl+R' 'поиск по всей истории (fzf)'
+  _k 'Alt+C' 'выбрать подпапку и перейти в нее (fzf)'
+  _k 'z <часть имени>' 'прыжок в папку, где уже был: z projects'
+  _k 'Ctrl+← / →' 'прыгать по словам'
+  _k 'Ctrl+Backspace' 'стереть слово назад (Ctrl+Delete вперед)'
+  _k 'Esc Esc' 'добавить/убрать sudo (на пустой строке: прошлая команда)'
+  _k 'mkcd папка' 'создать папку и сразу зайти в нее'
+  _k 'cat файл' 'показ с подсветкой и номерами строк (bat)'
+  _h 'Nano'
+  _k 'Ctrl+S / Ctrl+Q' 'сохранить / выйти'
+  _k 'Ctrl+Z / Ctrl+Y' 'отменить / повторить'
+  _k 'Ctrl+C / X / V' 'копировать / вырезать / вставить (общий системный буфер)'
+  _k 'Shift+стрелки' 'выделение; Ctrl+A выделить все'
+  _k 'Ctrl+F / F3' 'поиск / следующее совпадение'
+  _k 'Ctrl+R' 'найти и заменить'
+  _k 'Ctrl+G' 'перейти к строке'
+  _k 'Ctrl+/' 'закомментировать строку или выделение'
+  _k 'Ctrl+Backspace' 'стереть слово'
+  _k 'мышь' 'клик ставит курсор, колесо листает (Shift+мышь — выделить)'
+  _k 'F1' 'полная справка nano'
+  _h 'Экран'
+  _k 'Ctrl+клик по пути' 'открыть файл в nano (File "x.py", line 42 / x.py:42 / путь)'
+  _k 'Ctrl+F' 'поиск по выводу: введи текст, n дальше, q выйти'
+  _k 'Ctrl+= / - / 0' 'шрифт больше / меньше / как было'
+  _k 'Ctrl+Shift+F5' 'перечитать конфиг kitty'
+  _h 'Что на экране'
+  print -P "  ${w}Панель сверху: приветствие, вкладки (если их больше одной), часы.${e}"
+  print -P "  ${w}Команда дольше 30 с в свернутом окне: придет уведомление ✓ или ✗.${e}"
+  print -P "  ${w}Промпт: ${e}%F{#39ff88}юзер${w}, %F{#ff3b5c}рут${w}; знак ${p}\$${w} розовый, если прошлая команда упала.${e}"
+  print -P "  ${w}Подсветка: ${e}%F{#f3e59a}команда ${w}аргумент ${e}%F{#c77dff}--флаг${w}, ${e}%F{#ff4f6d}красным${w} несуществующая команда.${e}"
+  _h 'Настройки'
+  print -P "  ${m}~/.config/kitty/kitty.conf      шрифт, цвета, хоткеи${e}"
+  print -P "  ${m}~/.config/kitty/tab_bar.py      верхняя панель${e}"
+  print -P "  ${m}~/.config/cybterm/zshrc         промпт, подсветка, дополнение${e}"
+  print -P "  ${m}~/.config/nano/nanorc           редактор nano${e}"
+  unfunction _h _k
+}

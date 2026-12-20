@@ -1,0 +1,49 @@
+## CybTerm: nano как обычный редактор (неоновые цвета берутся из палитры kitty)
+## Системный /etc/nanorc уже подключает подсветку синтаксиса для всех языков.
+
+## --- Поведение ---
+set linenumbers          # номера строк
+set mouse                # клик ставит курсор, колесо листает
+set positionlog          # помнить позицию курсора в каждом файле
+set autoindent           # сохранять отступ на новой строке
+set tabstospaces         # пробелы вместо табов
+set tabsize 4
+set smarthome            # Home прыгает к началу текста, а не строки
+set zap                  # Backspace/Delete удаляют выделение целиком
+set indicator            # полоса прокрутки справа
+set minibar              # одна тонкая строка состояния внизу
+set nohelp               # без двух строк подсказок (справка: F1)
+set atblanks
+set historylog
+
+## --- Цвета (имена = цвета палитры CybTerm) ---
+set minicolor      bold,lightcyan,black
+set titlecolor     bold,lightcyan,black
+set promptcolor    lightyellow,black
+set statuscolor    bold,lightyellow,black
+set errorcolor     bold,lightwhite,red
+set numbercolor    lightblack
+set selectedcolor  black,cyan
+set spotlightcolor black,lightyellow
+set scrollercolor  cyan
+set stripecolor    ,black
+set keycolor       lightyellow
+set functioncolor  white
+
+## --- Хоткеи как в обычных редакторах ---
+## Ctrl+C / Ctrl+X копируют/вырезают и сразу отправляют текст в системный буфер обмена (OSC 52).
+## Ctrl+V в CybTerm вставляет прямо из системного буфера (bracketed paste); bind ^V оставлен как фолбэк.
+bind ^S savefile main
+bind ^Q exit all
+bind ^Z undo main
+bind ^Y redo main
+bind ^C "{copy}{execute}{flipnewbuffer}{enter}{paste}{execute}|python3 -c 'import base64,sys; d=sys.stdin.buffer.read(); d=d[:-1] if d.endswith(b"\n") else d; d and open("/dev/tty","wb").write(b"\x1b]52;c;"+base64.b64encode(d)+b"\x07")'{enter}{writeout}{discardbuffer}" main
+bind ^X "{cut}{execute}{flipnewbuffer}{enter}{paste}{execute}|python3 -c 'import base64,sys; d=sys.stdin.buffer.read(); d=d[:-1] if d.endswith(b"\n") else d; d and open("/dev/tty","wb").write(b"\x1b]52;c;"+base64.b64encode(d)+b"\x07")'{enter}{writeout}{discardbuffer}" main
+bind ^V paste main
+bind ^A "{firstline}{mark}{lastline}" main
+bind ^F whereis all
+bind F3 findnext main
+bind ^R replace main
+bind ^G gotoline main
+bind ^_ comment main
+bind ^H chopwordleft main
